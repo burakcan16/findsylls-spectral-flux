@@ -1,0 +1,185 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[turkish]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\title{Konu\c{s}ma Sinyalinde Spektral Ak\i\c{s} ve Uyarlanabilir Enerji E\c{s}i\u{g}i ile Otomatik Hece \c{C}ekirde\u{g}i Tespiti}
+
+\author{
+\IEEEauthorblockN{Burak Can \c{S}ahan}
+\IEEEauthorblockA{Elektrik-Elektronik M\"uhendisli\u{g}i Y\"uksek Lisans Program\i\\
+\"O\u{g}renci No: 26434981020\\
+EEM5006 Say\i sal Ses \.I\c{s}leme Final Projesi}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Konu\c{s}ma sinyallerinde hece \c{c}ekirdeklerinin zaman konumlar\i n\i{} otomatik olarak belirlemek, konu\c{s}ma h\i z\i{} kestirimi, b\"ur\"un analizi ve hece tabanl\i{} konu\c{s}ma temsili gibi bir\c{c}ok uygulaman\i n temel ad\i m\i d\i r. Bu \c{c}al\i \c{s}mada Interspeech 2026 konferans\i nda sunulan a\c{c}\i k kaynakl\i{} \texttt{findsylls} ara\c{c} kutusu temel al\i narak klasik zarf tabanl\i{} referans y\"ontemler (SBS, RMS ve Hilbert) incelenmi\c{s} ve buna ek olarak s\i f\i rdan PyTorch ile geli\c{s}tirilen \textbf{Spektral Ak\i \c{s} + Enerji} tabanl\i{} uyarlanabilir bir hece \c{c}ekirde\u{g}i tespit y\"ontemi \"onerilmi\c{s}tir. \"Onerilen y\"ontem, STFT spektrogram\i{} \"uzerinden 300--3000~Hz konu\c{s}ma band\i{} log-enerji kontrast\i{} ile yar\i m-dalga do\u{g}rultulmu\c{s} pozitif spektral ak\i \c{s}\i{} birle\c{s}tirmekte ve yerel ortalama ile MAD tabanl\i{} uyarlanabilir bir e\c{s}ik kullanmaktad\i r. LibriSpeech \texttt{train-clean-100} k\"umesinden se\c{c}ilen sabit 300 kay\i t (42,5~dk, 9868 ger\c{c}ek hece \c{c}ekirde\u{g}i) \"uzerinde yap\i lan deneylerde \"onerilen y\"ontem temiz konu\c{s}mada $\pm 50$~ms toleransla \%90,01 F1 skoru, 3,91 hece ortalama mutlak say\i m hatas\i{} (MAE) ve kay\i t ba\c{s}\i na 4,09~ms \c{c}al\i \c{s}ma s\"uresi elde etmi\c{s}tir. G\"ur\"ult\"ul\"u ko\c{s}ullarda (10, 5 ve 0~dB SNR) \"onerilen y\"ontem t\"um referanslar\i{} geride b\i rakarak 0~dB SNR'de \%85,02 F1 skorunu korumu\c{s}, SBS y\"ontemine (\%72,42) kar\c{s}\i{} +12,60 puan \"ust\"unl\"uk sa\u{g}lam\i \c{s}t\i r.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Hece \c{c}ekirde\u{g}i tespiti, spektral ak\i \c{s}, findsylls, STFT, uyarlanabilir e\c{s}ikleme, PyTorch, say\i sal ses i\c{s}leme.
+\end{IEEEkeywords}
+
+\section{Giri\c{s}}
+Konu\c{s}ma sinyali akustik d\"uzeyde s\"urekli bir dalga bi\c{c}imi olmas\i na kar\c{s}\i n, alg\i sal ve fonolojik a\c{c}\i dan hece (\textit{syllable}) birimleri etraf\i nda ritmik bir yap\i{} g\"osterir. Her hecenin akustik merkezinde y\"uksek enerjili bir \"unl\"u (\textit{vowel}) ya da sonorant ses bulunur; bu b\"olge \textit{hece \c{c}ekirde\u{g}i} (\textit{syllable nucleus}) olarak adland\i r\i l\i r~\cite{mertens2004, wang2007}. Otomatik hece \c{c}ekirde\u{g}i tespiti, bir konu\c{s}ma kayd\i ndaki kelimeleri yaz\i ya d\"okmeden (yani konu\c{s}ma tan\i ma yapmadan) hecelerin zaman konumlar\i n\i{} saniye cinsinden belirlemeyi ama\c{c}lar.
+
+Bu problem, konu\c{s}ma h\i z\i{} (\textit{speech rate}) \"ol\c{c}\"um\"u, dil ba\u{g}\i ms\i z konu\c{s}ma b\"ol\"utleme, az kaynakl\i{} dillerde \"oz-g\"ozetimli konu\c{s}ma temsili ve klinik konu\c{s}ma bozukluklar\i n\i n de\u{g}erlendirilmesi gibi alanlarda do\u{g}rudan kullan\i lmaktad\i r. Ancak literat\"urde \"onerilen klasik sinyal i\c{s}leme y\"ontemleri ile derin \"o\u{g}renme tabanl\i{} yakla\c{s}\i mlar\i{} ayn\i{} veri seti ve ayn\i{} de\u{g}erlendirme protokol\"u alt\i nda kar\c{s}\i la\c{s}t\i rmak uzun s\"uredir g\"u\c{c} olmu\c{s}tur.
+
+Interspeech 2026'da yay\i mlanan \texttt{findsylls} \c{c}al\i \c{s}mas\i~\cite{martinez2026}, farkl\i{} hece b\"ol\"utleme y\"ontemlerini tek bir a\c{c}\i k kaynakl\i{} Python ara\c{c} kutusu alt\i nda birle\c{s}tirerek bu eksikli\u{g}i gidermeyi hedeflemi\c{s}tir. \texttt{findsylls} i\c{c}erisinde yer alan Spektral Bant \c{C}\i karma (SBS) y\"ontemi temiz konu\c{s}mada h\i zl\i{} ve y\"uksek ba\c{s}ar\i m sunmakla birlikte, y\"uksek frekansl\i{} arka plan g\"ur\"ult\"us\"u alt\i nda 3~kHz \"ust\"u bant enerjisinin artmas\i{} nedeniyle belirgin bir performans d\"u\c{s}\"u\c{s}\"u ya\c{s}amaktad\i r.
+
+Bu projede iki temel hedef belirlenmi\c{s}tir:
+\begin{enumerate}
+  \item \texttt{findsylls} ara\c{c} kutusundaki klasik y\"ontemleri (SBS, RMS ve Hilbert) ayn\i{} LibriSpeech \texttt{train-clean-100} alt k\"umesi \"uzerinde tekrarlanabilir bi\c{c}imde de\u{g}erlendirmek.
+  \item E\u{g}itim veya GPU gerektirmeyen, tamamen PyTorch STFT i\c{s}lemleriyle s\i f\i rdan yaz\i lm\i \c{s} \textbf{Spektral Ak\i \c{s} + Enerji} tabanl\i{} uyarlanabilir bir hece \c{c}ekirde\u{g}i tespit y\"ontemi geli\c{s}tirip temiz ve g\"ur\"ult\"ul\"u ko\c{s}ullarda kar\c{s}\i la\c{s}t\i rmak.
+\end{enumerate}
+
+\section{\.Ilgili \c{C}al\i \c{s}malar ve \texttt{findsylls}}
+Klasik hece tespiti yakla\c{s}\i mlar\i{} genellikle konu\c{s}ma sinyalinden yava\c{s} de\u{g}i\c{s}en bir genlik zarf\i{} (\textit{envelope}) \c{c}\i karmaya ve bu zarftaki belirgin yerel tepeleri hece \c{c}ekirde\u{g}i, \c{c}ukurlar\i{} ise hece s\i n\i r\i{} olarak i\c{s}aretlemeye dayan\i r~\cite{mertens2004, rasanen2018}.
+
+\subsection{\texttt{findsylls} Ara\c{c} Kutusu}
+V\'azquez Mart\'inez taraf\i ndan geli\c{s}tirilen \texttt{findsylls}~\cite{martinez2026}, b\"ol\"utleme i\c{s}lemini zarf \c{c}\i kar\i m\i{} (\textit{envelope}) ve tepe-vadi b\"ol\"utleme (\textit{segmentation}) olarak iki mod\"ule ay\i r\i r. Bu \c{c}al\i \c{s}mada referans (\textit{baseline}) olarak \"u\c{c} klasik zarf y\"ontemi ve Billauer tepe-vadi algoritmas\i{} (\texttt{PeakDetect}) kullan\i lm\i \c{s}t\i r:
+
+\begin{itemize}
+  \item \textbf{SBS (\textit{Spectral Band Subtraction}):} 256 noktal\i{} Hamming pencereli spektrogramdan 3~kHz alt\i{} enerji ile 3~kHz \"ust\"u enerji fark\i{} hesaplan\i r, negatif de\u{g}erler s\i f\i ra k\i rp\i l\i r ve 7 \"orneklik s\i f\i r-fazl\i{} Hamming s\"uzgeciyle yumu\c{s}at\i l\i r. Ama\c{c}, /s/, /f/ gibi y\"uksek frekansl\i{} s\"urt\"unmeli \"uns\"uzleri bast\i r\i p \"unl\"uleri \"one \c{c}\i karmakt\i r.
+  \item \textbf{RMS Zarf\i:} 25~ms pencere ve 10~ms kayma ile her \c{c}er\c{c}evenin k\"ok-ortalama-kare enerjisi hesaplan\i r. Basit olmakla birlikte s\"urt\"unmeli \"uns\"uzler ve g\"ur\"ult\"uye kar\c{s}\i{} hassast\i r.
+  \item \textbf{Hilbert Zarf\i:} Analitik sinyalin genli\u{g}i $|x[n] + j\mathcal{H}\{x[n]\}|$ al\i n\i p 10~Hz kesim frekansl\i{} 4. dereceden Butterworth al\c{c}ak ge\c{c}iren s\"uzge\c{c}ten ge\c{c}irilir.
+\end{itemize}
+
+\section{\"Onerilen Y\"ontem: PyTorch Spektral Ak\i \c{s} + Enerji}
+SBS y\"onteminin do\u{g}rusal genlik fark\i{} ($E_{\text{alt}} - E_{\text{\"ust}}$) temiz kay\i tlarda iyi \c{c}al\i \c{s}sa da geni\c{s} bantl\i{} g\"ur\"ult\"u eklendi\u{g}inde 3~kHz \"ust\"u bantta biriken g\"ur\"ult\"u enerjisi alt band\i{} a\c{s}abilmekte ve zarf\i{} s\i f\i ra bast\i rarak y\"uksek ka\c{c}\i rma (\textit{deletion}) hatalar\i na yol a\c{c}maktad\i r. Bu zay\i fl\i \u{g}\i{} gidermek i\c{c}in PyTorch ile s\i f\i rdan \texttt{SpectralFluxEnergyDetector} mod\"ul\"u geli\c{s}tirilmi\c{s}tir.
+
+\subsection{STFT ve Logaritmik S\i k\i \c{s}t\i rma}
+$f_s = 16000$~Hz \"ornekleme frekans\i ndaki giri\c{s} sinyali $x[n]$ \"once DC bile\c{s}eninden ar\i nd\i r\i l\i r. Ard\i ndan $N_{\text{fft}} = 512$, pencere uzunlu\u{g}u 400 \"ornek (25~ms Hann) ve kayma ad\i m\i{} 160 \"ornek (10~ms) ile \texttt{torch.stft} uygulanarak genlik spektrogram\i{} $|X[k, m]|$ hesaplan\i r. Dinamik aral\i \u{g}\i{} dengelemek ve g\"ur\"ult\"u dalgalanmalar\i n\i{} bast\i rmak i\c{c}in logaritmik s\i k\i \c{s}t\i rma uygulan\i r:
+\begin{equation}
+  M[k, m] = \ln\big(1 + 10\,|X[k, m]|\big).
+\end{equation}
+
+\subsection{Konu\c{s}ma Band\i{} Enerji Kontrast\i}
+\"Unl\"u formantlar\i n\i n yo\u{g}unla\c{s}t\i \u{g}\i{} $B_v = [300, 3000]$~Hz band\i{} ile y\"uksek frekansl\i{} $B_h = (3000, 7500]$~Hz band\i n\i n ortalama log-genlikleri aras\i nda a\u{g}\i rl\i kl\i{} bir kontrast tan\i mlan\i r:
+\begin{equation}
+  E[m] = \max\!\left(0,\; \frac{1}{|B_v|}\sum_{k \in B_v} M[k,m] - 0{,}45\,\frac{1}{|B_h|}\sum_{k \in B_h} M[k,m]\right).
+\end{equation}
+Ortalama alma ve $0{,}45$ a\u{g}\i rl\i k katsay\i s\i{} sayesinde s\"urt\"unmeli \"uns\"uzler bast\i r\i l\i rken 0~dB g\"ur\"ult\"ude dahi e\u{g}rinin tamamen s\i f\i rlanmas\i{} \"onlenir.
+
+\subsection{Pozitif Spektral Ak\i \c{s} (Spectral Flux)}
+Hece ba\c{s}lang\i \c{c}lar\i nda (\"uns\"uzden \"unl\"uye ge\c{c}i\c{s}te) konu\c{s}ma band\i nda ani spektral art\i \c{s} meydana gelir~\cite{bello2005}. Bu de\u{g}i\c{s}im, yar\i m-dalga do\u{g}rultulmu\c{s} pozitif spektral ak\i \c{s} ile \"ol\c{c}\"ul\"ur:
+\begin{equation}
+  SF[m] = \sqrt{\frac{1}{|B_v|}\sum_{k \in B_v} \Big(\max\big(0,\, M[k,m] - M[k,m-1]\big)\Big)^2}.
+\end{equation}
+Hem $E[m]$ hem de $SF[m]$, 7 \c{c}er\c{c}evelik 1B Gaussian \c{c}ekirdekle (\texttt{F.conv1d}) yumu\c{s}at\i l\i p \%5--\%99 y\"uzdelik aral\i \u{g}\i yla $[0,1]$ band\i na dayan\i kl\i{} bi\c{c}imde normalize edilir ($\tilde{E}[m], \tilde{SF}[m]$). Spektral ak\i \c{s} hece ba\c{s}lang\i c\i nda tepe yapt\i \u{g}\i ndan \c{c}ekirde\u{g}e hizalamak i\c{c}in 2 kare ($\approx 20$~ms) kayd\i r\i l\i r ve birle\c{s}ik belirginlik e\u{g}risi olu\c{s}turulur ($\lambda = 0{,}28$):
+\begin{equation}
+  S[m] = (1 - \lambda)\tilde{E}[m] + \lambda\big(\tilde{E}[m]\tilde{SF}[m-2] + 0{,}5\tilde{SF}[m-2]\big).
+\end{equation}
+
+\subsection{Uyarlanabilir E\c{s}ikleme ve Tepe Se\c{c}imi}
+Sabit bir e\c{s}ik yerine her kayd\i n kendi g\"ur\"ult\"u taban\i na uyum sa\u{g}layan bir e\c{s}ik tan\i mlanm\i \c{s}t\i r:
+\begin{equation}
+  \tau[m] = \max\Big(0{,}32\,\mu_{31}[m] + 0{,}04,\; \text{med}(S) + 0{,}30\,\text{MAD}(S)\Big),
+\end{equation}
+burada $\mu_{31}[m]$, 31 \c{c}er\c{c}evelik (310~ms) yerel kayan ortalama (\texttt{F.avg\_pool1d}), $\text{MAD}(S)$ ise medyan mutlak sapmad\i r. E\c{s}ik \"ust\"unde kalan, minimum 82~ms aral\i kl\i{} ve minimum $0{,}035$ belirginli\u{g}e (\textit{prominence}) sahip tepeler hece \c{c}ekirde\u{g}i olarak se\c{c}ilir.
+
+\section{Deneysel D\"uzenek}
+\subsection{Veri Seti ve Referans Etiketler}
+Deneyler a\c{c}\i k eri\c{s}imli \textbf{LibriSpeech \texttt{train-clean-100}}~\cite{panayotov2015} veri taban\i n\i n Montreal Forced Aligner (MFA) fonem hizalamalar\i{} \"uzerinde ger\c{c}ekle\c{s}tirilmi\c{s}tir. Tekrarlanabilirlik i\c{c}in sabit rastgele tohum (\texttt{seed=42}) ile 2--12~s uzunlu\u{g}unda \textbf{300 konu\c{s}ma kayd\i} (toplam 42,5~dakika) se\c{c}ilmi\c{s}tir. ARPABET \"unl\"u fonemleri (\texttt{AA, AE, AH, AO, AW, AY, EH, ER, EY, IH, IY, OW, OY, UH, UW}) referans hece \c{c}ekirde\u{g}i aral\i klar\i{} olarak al\i nm\i \c{s}t\i r (toplam \textbf{9868 ger\c{c}ek hece \c{c}ekirde\u{g}i}).
+
+\subsection{De\u{g}erlendirme Metrikleri ve G\"ur\"ult\"u Testi}
+\texttt{findsylls} protokol\"une uygun olarak $\pm 50$~ms tolerans penceresi kullan\i lm\i \c{s}t\i r: her ger\c{c}ek \"unl\"u aral\i \u{g}\i{} $[s_i - 0{,}05, e_i + 0{,}05]$ i\c{c}ine d\"u\c{s}en ilk tepe do\u{g}ru pozitif (TP), ayn\i{} aral\i ktaki ek tepeler ve bo\c{s}a d\"u\c{s}en tepeler yanl\i \c{s} pozitif (FP), ka\c{c}\i r\i lan aral\i klar ise yanl\i \c{s} negatif (FN) say\i lm\i \c{s}t\i r. Bu de\u{g}erlerden mikro-ortalama \textbf{Precision}, \textbf{Recall}, \textbf{F1}, \textbf{TER} ($(\text{FP}+\text{FN})/N_{\text{ger\c{c}ek}}$), kay\i t ba\c{s}\i na ortalama mutlak say\i m hatas\i{} (\textbf{MAE}) ve ortalama CPU \c{c}al\i \c{s}ma s\"uresi (ms) hesaplanm\i \c{s}t\i r. G\"ur\"ult\"u dayan\i m\i{} i\c{c}in ayn\i{} 300 kayda 20, 10, 5 ve 0~dB SNR seviyelerinde beyaz Gauss g\"ur\"ult\"us\"u eklenmi\c{s}tir.
+
+\section{Deneysel Sonu\c{c}lar ve Tart\i \c{s}ma}
+
+\subsection{Temiz Konu\c{s}ma Performans\i}
+Tablo~\ref{tab:clean} ve \c{S}ekil~\ref{fig:clean}, 300 temiz LibriSpeech kayd\i{} \"uzerindeki sonu\c{c}lar\i{} \"ozetlemektedir. \texttt{findsylls} SBS y\"ontemi \%96,34 kesinlik ile \%91,13 F1 skoruna ula\c{s}makta, ancak d\"u\c{s}\"uk enerjili heceleri ka\c{c}\i rd\i \u{g}\i{} i\c{c}in 4,93 hece MAE \"uretmektedir. \"Onerilen PyTorch Spektral Ak\i \c{s} + Enerji y\"ontemi ise \%90,01 F1 ile SBS'ye \c{c}ok yak\i n bir \c{c}ekirdek do\u{g}rulu\u{g}u sa\u{g}larken, daha y\"uksek Recall (\%87,68) sayesinde say\i m hatas\i n\i{} \textbf{3,91 heceye} (\%20,7 azalma) d\"u\c{s}\"urm\"u\c{s} ve RMS (\%84,86) ile Hilbert (\%86,71) y\"ontemlerini belirgin bi\c{c}imde ge\c{c}mi\c{s}tir.
+
+\begin{table}[t]
+\centering
+\caption{Temiz LibriSpeech (300 Kay\i t, 9868 Hece, $\pm 50$~ms) Sonu\c{c}lar\i}
+\label{tab:clean}
+\begin{tabular}{lccccc}
+\toprule
+Y\"ontem & Prec. & Rec. & F1 & MAE & S\"ure (ms) \\
+\midrule
+SBS (\texttt{findsylls}) & \textbf{96,34} & 86,45 & \textbf{91,13} & 4,93 & \textbf{2,11} \\
+RMS (\texttt{findsylls}) & 79,76 & \textbf{90,66} & 84,86 & 4,47 & 9,91 \\
+Hilbert (\texttt{findsylls}) & 87,76 & 85,69 & 86,71 & \textbf{3,84} & 14,01 \\
+\textbf{Spektral Ak\i \c{s} (\"Onerilen)} & 92,48 & 87,68 & 90,01 & 3,91 & 4,09 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../results/figures/fig1_ornek_karsilastirma.png}
+\caption{\"Ornek bir LibriSpeech kayd\i nda ger\c{c}ek \"unl\"u aral\i klar\i{} (mavi), SBS zarf\i{} ve \"onerilen PyTorch Spektral Ak\i \c{s} + Enerji y\"onteminin uyarlanabilir e\c{s}ik ile tespit etti\u{g}i hece \c{c}ekirdekleri.}
+\label{fig:sample}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../results/figures/fig2_temiz_metrikler.png}
+\caption{Temiz veri setinde t\"um y\"ontemlerin Precision, Recall, F1 ve MAE kar\c{s}\i la\c{s}t\i rmas\i.}
+\label{fig:clean}
+\end{figure}
+
+\subsection{G\"ur\"ult\"u Dayan\i m\i{} Analizi}
+Tablo~\ref{tab:snr} ve \c{S}ekil~\ref{fig:snr} g\"ur\"ult\"u alt\i ndaki davran\i \c{s}\i{} g\"ostermektedir. 20~dB'de SBS ile \"onerilen y\"ontem yak\i n performans verirken, \textbf{10~dB, 5~dB ve 0~dB SNR'de \"onerilen y\"ontem hem F1 hem de MAE a\c{c}\i s\i ndan birinci s\i radad\i r}. \"Ozellikle 0~dB SNR'de SBS'nin F1 skoru \%91,13'ten \%72,42'ye gerileyip MAE 13,83 heceye f\i rlarken, \"onerilen y\"ontem \%85,02 F1 ve 4,26 MAE ile karar\i n\i{} korumu\c{s}tur (+12,60 puan F1 kazanc\i). Bunun temel sebebi, logaritmik s\i k\i \c{s}t\i rman\i n ve uyarlanabilir MAD e\c{s}i\u{g}inin geni\c{s} bantl\i{} g\"ur\"ult\"u taban\i n\i{} dengelemesidir.
+
+\begin{table}[t]
+\centering
+\caption{Farkl\i{} SNR Seviyelerinde F1 (\%) ve Say\i m Hatas\i{} (MAE)}
+\label{tab:snr}
+\begin{tabular}{lcccc}
+\toprule
+SNR & SBS & RMS & Hilbert & \textbf{\"Onerilen Y\"ontem} \\
+\midrule
+Temiz & \textbf{91,13} (4,93) & 84,86 (4,47) & 86,71 (\textbf{3,84}) & 90,01 (3,91) \\
+20~dB & \textbf{91,00} (5,05) & 85,08 (4,37) & 86,74 (3,95) & 90,02 (\textbf{3,63}) \\
+10~dB & 89,31 (5,96) & 85,51 (3,96) & 86,60 (4,37) & \textbf{89,95} (\textbf{3,62}) \\
+5~dB  & 84,82 (8,18) & 85,64 (3,76) & 86,06 (5,09) & \textbf{88,95} (\textbf{3,61}) \\
+0~dB  & 72,42 (13,83) & 84,57 (4,44) & 84,41 (6,50) & \textbf{85,02} (\textbf{4,26}) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../results/figures/fig3_gurultu_dayanimi.png}
+\caption{Temiz ile 0~dB SNR aral\i \u{g}\i nda F1 skoru ve say\i m hatas\i{} (MAE) de\u{g}i\c{s}imi.}
+\label{fig:snr}
+\end{figure}
+
+\subsection{Hesaplama Maliyeti ve Hata Analizi}
+CPU \"uzerinde kay\i t ba\c{s}\i na ortalama s\"ure SBS i\c{c}in 2,11~ms (RTF=0,0002), \"onerilen PyTorch y\"ontemi i\c{c}in 4,09~ms (RTF=0,0005), RMS i\c{c}in 9,91~ms ve Hilbert i\c{c}in 14,01~ms olarak \"ol\c{c}\"ulm\"u\c{s}t\"ur (\c{S}ekil~\ref{fig:speed}). \"Onerilen y\"ontem ger\c{c}ek zamandan yakla\c{s}\i k 2000 kat h\i zl\i{} \c{c}al\i \c{s}makta ve etkile\c{s}imli canl\i{} demo i\c{c}in gecikmesiz yan\i t \"uretmektedir. Hata incelemesinde ba\c{s}l\i ca iki kaynak g\"ozlenmi\c{s}tir: (i) \c{c}ok h\i zl\i{} s\"oylenen ard\i \c{s}\i k zay\i f hecelerin 82~ms minimum mesafe k\i s\i t\i{} nedeniyle tek tepede birle\c{s}mesi, (ii) 0~dB g\"ur\"ult\"ude sessiz aral\i klarda nadiren rastgele tepe olu\c{s}mas\i{} (FP art\i \c{s}\i).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\columnwidth]{../results/figures/fig4_hiz_vs_f1.png}
+\caption{Kay\i t ba\c{s}\i na ortalama \c{c}al\i \c{s}ma s\"uresi ve temiz F1 skoru dengesi.}
+\label{fig:speed}
+\end{figure}
+
+\section{Sonu\c{c}}
+Bu \c{c}al\i \c{s}mada Interspeech 2026 \texttt{findsylls} ara\c{c} kutusu temel al\i narak klasik hece \c{c}ekirde\u{g}i tespit y\"ontemleri 300 LibriSpeech kayd\i{} \"uzerinde kar\c{s}\i la\c{s}t\i r\i lm\i \c{s} ve s\i f\i rdan PyTorch ile Spektral Ak\i \c{s} + Enerji tabanl\i{} uyarlanabilir bir y\"ontem geli\c{s}tirilmi\c{s}tir. Deneyler, \"onerilen y\"ontemin temiz konu\c{s}mada \%90,01 F1 ve d\"u\c{s}\"uk say\i m hatas\i{} (3,91 MAE) sundu\u{g}unu, g\"ur\"ult\"ul\"u ortamlarda ise SBS y\"ontemini 0~dB SNR'de +12,60 F1 puan\i{} geride b\i rakt\i \u{g}\i n\i{} g\"ostermi\c{s}tir. T\"um kaynak kodlar, deney betikleri ve etkile\c{s}imli Python/Streamlit demo uygulamas\i{} GitHub deposu olarak payla\c{s}\i lm\i \c{s}t\i r: \url{https://github.com/burakcan16/findsylls-spectral-flux}.
+
+\begin{thebibliography}{9}
+\bibitem{martinez2026}
+H.~J. V\'azquez Mart\'inez, ``findsylls: A Language-Agnostic Toolkit for Syllable-Level Speech Tokenization and Embedding,'' in \textit{Proc. Interspeech}, 2026.
+\bibitem{panayotov2015}
+V.~Panayotov, G.~Chen, D.~Povey, and S.~Khudanpur, ``Librispeech: An ASR corpus based on public domain audio books,'' in \textit{Proc. IEEE ICASSP}, 2015, pp. 5206--5210.
+\bibitem{mertens2004}
+P.~Mertens, ``The Prosogram: Semi-automatic transcription of prosody based on a tonal perception model,'' in \textit{Proc. Speech Prosody}, 2004, pp. 549--552.
+\bibitem{wang2007}
+D.~Wang and S.~S. Narayanan, ``Robust speech rate estimation for spontaneous speech,'' \textit{IEEE Trans. Audio, Speech, Language Process.}, vol.~15, no.~8, pp. 2190--2201, 2007.
+\bibitem{rasanen2018}
+O.~R\"as\"anen, G.~Doyle, and M.~C. Frank, ``Pre-linguistic segmentation of speech into syllable-like units,'' \textit{Cognition}, vol.~171, pp. 130--150, 2018.
+\bibitem{bello2005}
+J.~P. Bello et al., ``A tutorial on onset detection in music signals,'' \textit{IEEE Trans. Speech Audio Process.}, vol.~13, no.~5, pp. 1035--1047, 2005.
+\end{thebibliography}
+
+\end{document}

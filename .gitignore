@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+venv/
+data_cache/
+*.parquet
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+.~lock.*
+
